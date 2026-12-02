@@ -531,6 +531,12 @@ $('f-de').addEventListener('change', () => aoMudarData('de'));
 $('f-ate').addEventListener('change', () => aoMudarData('ate'));
 $('btn').addEventListener('click', () => {
   if (ABA === 'taxas') { buscaTaxasAba(true); return; }   // aba Taxas % tem busca propria (De/Até)
+  if (ABA === 'auditoria') {
+    const de = $('f-de').value, ate = $('f-ate').value;
+    AUD_PESQ = (de && ate && de <= ate) ? { de, ate } : null;
+    carregaAuditoria(true);
+    return;
+  }
   if (MODO_PESSOA === 'sdr') buscarSdr(false); else buscar(false);
 });
 
@@ -1394,15 +1400,20 @@ $('tab-auditoria').addEventListener('click', () => trocaAba('auditoria'));
 $('tab-distribuicao').addEventListener('click', () => trocaAba('distribuicao'));
 $('tab-taxas').addEventListener('click', () => trocaAba('taxas'));
 
+// Auditoria: sem pesquisar = mês vigente inteiro; ao clicar em Pesquisar = o De/Até do filtro
+let AUD_PESQ = null;   // { de, ate } quando o usuário pesquisou na aba
 async function carregaAuditoria(forcar) {
-  const mes = $('f-mes').value;
-  if (!forcar && AUD_CARREGADA_MES === mes) return;  // ja carregada p/ esse mes
+  const mes = AUD_PESQ ? AUD_PESQ.de.slice(0, 7) : CURRENT_MONTH;
+  const chave = AUD_PESQ ? AUD_PESQ.de + '|' + AUD_PESQ.ate : mes;
+  if (!forcar && AUD_CARREGADA_MES === chave) return;  // ja carregada p/ esse periodo
   $('root-aud').innerHTML = '<div class="muted">Buscando no Pipedrive… (pode levar alguns segundos)</div>';
   try {
-    const res = await fetch('/api/auditoria_sdr?month=' + mes, { headers: authHeaders() });
+    let u = '/api/auditoria_sdr?month=' + mes;
+    if (AUD_PESQ) u += '&de=' + AUD_PESQ.de + '&ate=' + AUD_PESQ.ate;
+    const res = await fetch(u, { headers: authHeaders() });
     const data = await res.json();
     if (data.error) { $('root-aud').innerHTML = '<div class="warn">Erro: ' + data.error + '</div>'; return; }
-    AUD_CARREGADA_MES = mes;
+    AUD_CARREGADA_MES = chave;
     renderAuditoria(data);
   } catch (e) {
     $('root-aud').innerHTML = '<div class="warn">Falha na requisição: ' + e + '</div>';
@@ -2531,7 +2542,7 @@ function audExportaExcel(itens, qClo, qSdr) {
 }
 
 // quando muda o mes, invalida a auditoria carregada
-$('f-mes').addEventListener('change', () => { AUD_CARREGADA_MES = null; if (ABA === 'auditoria') carregaAuditoria(true); });
+$('f-mes').addEventListener('change', () => { AUD_CARREGADA_MES = null; if (ABA === 'auditoria' && !AUD_PESQ) carregaAuditoria(true); });
 
 atualizaAuthUI();
 init();

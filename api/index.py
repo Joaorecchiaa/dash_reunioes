@@ -462,6 +462,38 @@ def dados_periodo(ano, mes):
     return _cache_seguro(("periodo", ano, mes), TTL, buscar, tamanho=lambda v: len(v["acts"]))
 
 
+def dados_intervalo(de, ate):
+    """Dados de reunioes entre `de` e `ate` (Brasilia), podendo atravessar meses: junta os meses inteiros
+    ja em cache e recorta o periodo (ini/fim) para o intervalo pedido."""
+    ps, y, m = [], de.year, de.month
+    while (y, m) <= (ate.year, ate.month):
+        ps.append(dados_periodo(y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    P = dict(ps[0])
+    if len(ps) > 1:
+        acts, vistos = [], set()
+        for q in ps:
+            for a in q["acts"]:
+                k = _id_atividade_ou_obj(a)
+                if k not in vistos:
+                    vistos.add(k)
+                    acts.append(a)
+        P["acts"] = acts
+        for chave in ("deals", "status_do_deal", "deals_validados", "dono_do_deal"):
+            base = ps[0][chave]
+            if isinstance(base, dict):
+                junto = {}
+                for q in ps:
+                    junto.update(q[chave])
+            else:
+                junto = set()
+                for q in ps:
+                    junto |= set(q[chave])
+            P[chave] = junto
+    P["ini"], P["fim"] = de, ate
+    return P
+
+
 def dados_periodo_leve(ano, mes):
     """So o que a aba Taxas % precisa: as reunioes FEITAS do mes (busca padrao da M6) e os deals delas.
     Nao busca no-show, reagendamento nem reuniao nao feita (a M6 so valida reuniao feita), entao e bem mais rapida.
@@ -784,13 +816,18 @@ def build_dashboard_sdr(ano, mes, time_filtro=None, sdr_filtro=None, privilegiad
 
 # ---------- auditoria: para quais closers cada SDR marca ----------
 
-def build_auditoria_sdr(ano, mes, time_filtro=None):
+def build_auditoria_sdr(ano, mes, time_filtro=None, date_de=None, date_ate=None):
     """Closer x quem agendou, na mesma visao da aba Closers: reunioes FEITAS do closer (RC1: atividade no nome do
     closer, com negocio, sem IA) agrupadas por QUEM CRIOU a atividade (PR1). Valida ou nao: o campo vai em cada
     negocio (validada) e o front filtra. Criador que nao e SDR/lideranca cai em "Outros"; o proprio closer, em
     "Proprio closer"."""
-    ctx = contexto_mes(ano, mes)
-    P = dados_periodo(ano, mes)
+    if date_de and date_ate:                 # intervalo escolhido no filtro (pode atravessar meses)
+        ano, mes = date_ate.year, date_ate.month
+        ctx = contexto_mes(ano, mes)
+        P = dados_intervalo(date_de, date_ate)
+    else:
+        ctx = contexto_mes(ano, mes)
+        P = dados_periodo(ano, mes)
     users = ctx["users"]
     do_time = lambda n: (not time_filtro) or norm(ctx["sdrs"].get(n, "")) == norm(time_filtro)
     lideres = {n: c for n, c in ctx["lideres"].items() if do_time(n)}
@@ -912,7 +949,9 @@ def build_auditoria_sdr(ano, mes, time_filtro=None):
     if "__outros" in agrup:
         outros.append(pessoa("Outros SDRs", "", "__outros"))
     return {
-        "year": ano, "month": mes, "month_label": f"{MESES_NOME[mes-1]}/{ano}",
+        "year": ano, "month": mes,
+        "month_label": ((date_de.strftime("%d/%m/%Y") if date_de == date_ate else f"{date_de.strftime('%d/%m/%Y')} a {date_ate.strftime('%d/%m/%Y')}")
+                        if (date_de and date_ate) else f"{MESES_NOME[mes-1]}/{ano}"),
         "carimbo": carimbo(),
         "sdrs": [pessoa(n, t, n) for n, t in sorted(sdrs.items())],
         "liderancas": [pessoa(n, c, n) for n, c in sorted(lideres.items())],
@@ -1596,8 +1635,16 @@ def api_auditoria_sdr():
     if not eh_privilegiado(request):
         return jsonify({"error": "acesso restrito", "sdrs": []}), 401
     ano, mes = parse_ym(request.args.get("month", ""))
+    de = ate = None
     try:
-        return jsonify(build_auditoria_sdr(ano, mes, time_forcado(request)))
+        de = datetime.strptime(request.args.get("de", ""), "%Y-%m-%d").date()
+        ate = datetime.strptime(request.args.get("ate", ""), "%Y-%m-%d").date()
+        if de > ate:
+            de = ate = None
+    except Exception:
+        de = ate = None
+    try:
+        return jsonify(build_auditoria_sdr(ano, mes, time_forcado(request), de, ate))
     except Exception as e:
         return _erro(e)
 

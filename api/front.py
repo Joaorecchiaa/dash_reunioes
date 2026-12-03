@@ -1802,6 +1802,39 @@ async function buscaTaxasAba(forcar) {
   }
 }
 
+// ---- exporta "Reuniões agendadas fora da escala" (resumo por SDR + lista de negócios) ----
+let ESC_D = null;
+function escExporta() {
+  const r = ESC_D; if (!r) return;
+  const ROT = { criada_por_outro: 'Criada por outra pessoa', sem_escala: 'Sem linha de escala no dia', dia_liberado: 'Dia liberado (desconsiderado)' };
+  const resumo = [['SDR', 'Cargo', 'Time', 'Entrada', 'Saída', 'Validadas (M6)', 'Avaliadas', 'Fora da escala', '% fora da escala', 'Criada por outra pessoa', 'Sem linha de escala no dia', 'Dia liberado']];
+  const neg = [['SDR', 'Time', 'Categoria', 'ID do negócio', 'Negócio', 'Criada em', 'Observação', 'Link Pipedrive']];
+  const sdrs = (r.sdrs || []).slice().sort((a, b) => (!!a.lideranca - !!b.lideranca) || ((b.total_mes || 0) - (a.total_mes || 0)));
+  for (const x of sdrs) {
+    if (x.erro) { resumo.push([x.nome, x.lideranca || '', x.time || '', '', '', '', '', '', '', x.erro, '', '']); continue; }
+    const m = x.motivos || {};
+    resumo.push([x.nome, x.lideranca || '', x.time || '', x.entrada || '', x.saida || '', x.total_mes || 0, x.avaliadas || 0, x.fora_da_escala || 0, x.pct_fora_escala || 0, m.criada_por_outro || 0, m.sem_escala || 0, m.dia_liberado || 0]);
+    for (const e of (x.exemplos || [])) neg.push([x.nome, x.time || '', 'Fora da escala', e.deal_id, e.titulo || '', e.data_hora_criacao || '', e.extra || '', e.url || '']);
+    for (const k of Object.keys(ROT)) for (const e of ((x.detalhe || {})[k] || []))
+      neg.push([x.nome, x.time || '', ROT[k], e.deal_id, e.titulo || '', e.data_hora_criacao || '', e.extra || '', e.url || '']);
+  }
+  const t = r.total || {};
+  resumo.push(['TOTAL', '', '', '', '', t.total_mes || 0, t.avaliadas || 0, t.fora_da_escala || 0, t.pct_fora_escala || 0, '', '', '']);
+  const slug = v => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase();
+  const nome = 'fora_da_escala_' + slug(r.month_label || $('f-mes').value);
+  if (window.XLSX) {
+    const wb = XLSX.utils.book_new();
+    const w1 = XLSX.utils.aoa_to_sheet(resumo); w1['!cols'] = [{ wch: 22 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 11 }, { wch: 13 }, { wch: 15 }, { wch: 22 }, { wch: 24 }, { wch: 14 }];
+    const w2 = XLSX.utils.aoa_to_sheet(neg); w2['!cols'] = [{ wch: 22 }, { wch: 12 }, { wch: 28 }, { wch: 13 }, { wch: 45 }, { wch: 20 }, { wch: 30 }, { wch: 50 }];
+    XLSX.utils.book_append_sheet(wb, w1, 'Resumo por SDR'); XLSX.utils.book_append_sheet(wb, w2, 'Negócios');
+    XLSX.writeFile(wb, nome + '.xlsx'); return;
+  }
+  const csv = '﻿' + neg.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = nome + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+
 function renderTaxasAba(resEscala, resDash, resEvolucoes, resNS, rangeNS, mesNS) {
   let html = '';
 
@@ -1872,6 +1905,8 @@ function renderTaxasAba(resEscala, resDash, resEvolucoes, resNS, rangeNS, mesNS)
       <td class="qtd">${t.fora_da_escala||0}<div class="muted" style="font-size:11px">${t.pct_fora_escala||0}%</div></td>
       <td></td><td></td></tr>`;
     html += `</table>`;
+    ESC_D = resEscala;
+    html += `<div style="margin-top:8px"><button class="grf-btn" onclick="escExporta()">Exportar Excel</button></div>`;
     html += `<div class="muted" style="margin-top:8px;font-size:12px">Validadas (M6) = o mesmo número da aba Reuniões - SDRs. <b>Versão de teste (não é a OP2 oficial):</b> a escala usada é a da própria SDR (nome + dia da semana + time dela), sem olhar o funil do negócio. Só entram na conta as <b>avaliadas</b>: feitas e validadas no período, criadas pela própria SDR e com escala no dia (fim de semana sem escala conta como fora; reuniões criadas em dias liberados são desconsideradas). A % é fora ÷ avaliadas. Clique em "Não avaliadas — por quê" para ver os negócios de cada motivo.</div>`;
     const dg = resEscala.diagnostico;
     if (dg && Object.keys(dg.funis_sem_escala || {}).length) {

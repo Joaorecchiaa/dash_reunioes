@@ -1804,35 +1804,61 @@ async function buscaTaxasAba(forcar) {
 
 // ---- exporta "Reuniões agendadas fora da escala" (resumo por SDR + lista de negócios) ----
 let ESC_D = null;
-const VALOR_FORA_ESCALA = 25;   // R$ por reunião criada fora da escala
+const VALOR_FORA_ESCALA = 25;   // R$ por reunião criada fora da escala (editável na célula B1 da aba de cálculo)
 function escExporta() {
   const r = ESC_D; if (!r) return;
-  const FMT = '"R$" #,##0.00';
-  const rs = (v, f) => { const c = { t: 'n', v, z: FMT }; if (f) c.f = f; return c; };
+  const N = 'Fora da escala - Detalhe', C = 'Fora da escala - Cálculo', O = 'Outros insights';
+  const LIM = 10000;   // as fórmulas olham até a linha 10000, então apagar/inserir linhas nos detalhes recalcula tudo
+  const FMT = '"R$" #,##0.00', PCT = '0.0%';
+  const f = (fm, v, z) => { const c = { t: 'n', v: v || 0, f: fm }; if (z) c.z = z; return c; };
   const ROT = { criada_por_outro: 'Criada por outra pessoa', sem_escala: 'Sem linha de escala no dia', dia_liberado: 'Dia liberado (desconsiderado)' };
-  const resumo = [['SDR', 'Cargo', 'Time', 'Entrada', 'Saída', 'Validadas (M6)', 'Avaliadas', 'Fora da escala', '% fora da escala', 'Criada por outra pessoa', 'Sem linha de escala no dia', 'Dia liberado', 'Valor a pagar (R$ ' + VALOR_FORA_ESCALA + ' × fora da escala)']];
-  const neg = [['SDR', 'Time', 'Categoria', 'ID do negócio', 'Negócio', 'Reunião em', 'Criada em', 'Observação', 'Valor (R$)', 'Link Pipedrive']];
-  const sdrs = (r.sdrs || []).slice().sort((a, b) => (!!a.lideranca - !!b.lideranca) || ((b.total_mes || 0) - (a.total_mes || 0)));
+  const sdrs = (r.sdrs || []).slice().sort((x, y) => (!!x.lideranca - !!y.lideranca) || ((y.total_mes || 0) - (x.total_mes || 0)));
+
+  // aba 1: detalhe das reuniões criadas fora da escala (cada linha vale o valor da aba de cálculo)
+  const det = [['SDR', 'Time', 'ID do negócio', 'Negócio', 'Reunião em', 'Criada em', 'Observação', 'Valor (R$)', 'Link Pipedrive']];
+  for (const x of sdrs) for (const e of (x.exemplos || []))
+    det.push([x.nome, x.time || '', e.deal_id, e.titulo || '', e.data_reuniao || '', e.data_hora_criacao || '', e.extra || '', f("'" + C + "'!$B$1", VALOR_FORA_ESCALA, FMT), e.url || '']);
+
+  // aba 2: cálculo por SDR, ligado à aba 1 (COUNTIF no nome da SDR)
+  const calc = [['Valor por reunião fora da escala (R$)', { t: 'n', v: VALOR_FORA_ESCALA, z: FMT }], [],
+    ['SDR', 'Cargo', 'Time', 'Validadas (M6)', 'Avaliadas', 'Fora da escala', '% fora da escala', 'Valor a pagar (R$)']];
+  const ini = calc.length + 1;
   for (const x of sdrs) {
-    if (x.erro) { resumo.push([x.nome, x.lideranca || '', x.time || '', '', '', '', '', '', '', x.erro, '', '', '']); continue; }
-    const m = x.motivos || {};
-    resumo.push([x.nome, x.lideranca || '', x.time || '', x.entrada || '', x.saida || '', x.total_mes || 0, x.avaliadas || 0, x.fora_da_escala || 0, x.pct_fora_escala || 0, m.criada_por_outro || 0, m.sem_escala || 0, m.dia_liberado || 0, rs((x.fora_da_escala || 0) * VALOR_FORA_ESCALA, 'H' + (resumo.length + 1) + '*' + VALOR_FORA_ESCALA)]);
-    for (const e of (x.exemplos || [])) neg.push([x.nome, x.time || '', 'Fora da escala', e.deal_id, e.titulo || '', e.data_reuniao || '', e.data_hora_criacao || '', e.extra || '', rs(VALOR_FORA_ESCALA), e.url || '']);
-    for (const k of Object.keys(ROT)) for (const e of ((x.detalhe || {})[k] || []))
-      neg.push([x.nome, x.time || '', ROT[k], e.deal_id, e.titulo || '', e.data_reuniao || '', e.data_hora_criacao || '', e.extra || '', rs(0), e.url || '']);
+    const row = calc.length + 1;
+    calc.push([x.nome, x.lideranca || '', x.time || '', x.erro ? '' : (x.total_mes || 0), x.erro ? '' : (x.avaliadas || 0),
+      f("COUNTIF('" + N + "'!$A$2:$A$" + LIM + ",A" + row + ")", x.fora_da_escala || 0),
+      f('IF(N(E' + row + ')=0,0,F' + row + '/E' + row + ')', x.pct_fora_escala ? x.pct_fora_escala / 100 : 0, PCT),
+      f('F' + row + '*$B$1', (x.fora_da_escala || 0) * VALOR_FORA_ESCALA, FMT)]);
   }
-  const t = r.total || {};
-  resumo.push(['TOTAL', '', '', '', '', t.total_mes || 0, t.avaliadas || 0, t.fora_da_escala || 0, t.pct_fora_escala || 0, '', '', '', rs((t.fora_da_escala || 0) * VALOR_FORA_ESCALA, resumo.length > 1 ? 'SUM(M2:M' + resumo.length + ')' : null)]);
+  const fim = calc.length, tr = fim + 1, t = r.total || {};
+  calc.push(['TOTAL', '', '', f('SUM(D' + ini + ':D' + fim + ')', t.total_mes), f('SUM(E' + ini + ':E' + fim + ')', t.avaliadas), f('SUM(F' + ini + ':F' + fim + ')', t.fora_da_escala),
+    f('IF(E' + tr + '=0,0,F' + tr + '/E' + tr + ')', t.pct_fora_escala ? t.pct_fora_escala / 100 : 0, PCT), f('SUM(H' + ini + ':H' + fim + ')', (t.fora_da_escala || 0) * VALOR_FORA_ESCALA, FMT)]);
+
+  // aba 3: demais informações (entrada/saída, não avaliadas por motivo) com resumo ligado ao detalhe logo abaixo
+  const out = [['SDR', 'Time', 'Entrada', 'Saída', ROT.criada_por_outro, ROT.sem_escala, ROT.dia_liberado]];
+  const dIni = sdrs.length + 4;                       // linha do cabeçalho do detalhe
+  const rngCat = '$C$' + (dIni + 1) + ':$C$' + (dIni + LIM), rngSdr = '$A$' + (dIni + 1) + ':$A$' + (dIni + LIM);
+  sdrs.forEach((x, i) => {
+    const row = i + 2, m = x.motivos || {};
+    const cnt = k => f('COUNTIFS(' + rngSdr + ',$A' + row + ',' + rngCat + ',"' + ROT[k] + '")', m[k] || 0);
+    out.push([x.nome, x.time || '', x.entrada || '', x.saida || '', cnt('criada_por_outro'), cnt('sem_escala'), cnt('dia_liberado')]);
+  });
+  out.push([], []);
+  out.push(['SDR', 'Time', 'Categoria', 'ID do negócio', 'Negócio', 'Reunião em', 'Criada em', 'Observação', 'Link Pipedrive']);
+  for (const x of sdrs) for (const k of Object.keys(ROT)) for (const e of ((x.detalhe || {})[k] || []))
+    out.push([x.nome, x.time || '', ROT[k], e.deal_id, e.titulo || '', e.data_reuniao || '', e.data_hora_criacao || '', e.extra || '', e.url || '']);
+
   const slug = v => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase();
   const nome = 'fora_da_escala_' + slug(r.month_label || $('f-mes').value);
   if (window.XLSX) {
     const wb = XLSX.utils.book_new();
-    const w1 = XLSX.utils.aoa_to_sheet(resumo); w1['!cols'] = [{ wch: 22 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 11 }, { wch: 13 }, { wch: 15 }, { wch: 22 }, { wch: 24 }, { wch: 14 }, { wch: 28 }];
-    const w2 = XLSX.utils.aoa_to_sheet(neg); w2['!cols'] = [{ wch: 22 }, { wch: 12 }, { wch: 28 }, { wch: 13 }, { wch: 45 }, { wch: 18 }, { wch: 20 }, { wch: 30 }, { wch: 12 }, { wch: 50 }];
-    XLSX.utils.book_append_sheet(wb, w1, 'Resumo por SDR'); XLSX.utils.book_append_sheet(wb, w2, 'Negócios');
+    const sh = (aoa, cols) => { const w = XLSX.utils.aoa_to_sheet(aoa); w['!cols'] = cols.map(n => ({ wch: n })); return w; };
+    XLSX.utils.book_append_sheet(wb, sh(det, [22, 12, 13, 45, 18, 18, 30, 12, 50]), N);
+    XLSX.utils.book_append_sheet(wb, sh(calc, [38, 14, 12, 14, 11, 14, 16, 18]), C);
+    XLSX.utils.book_append_sheet(wb, sh(out, [22, 12, 28, 13, 45, 18, 18, 30, 50]), O);
     XLSX.writeFile(wb, nome + '.xlsx'); return;
   }
-  const csv = '﻿' + neg.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
+  const csv = '﻿' + det.map(l => l.map(v => (v && typeof v === 'object' ? v.v : v)).map(v => '"' + String(v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   a.download = nome + '.csv'; document.body.appendChild(a); a.click(); a.remove();

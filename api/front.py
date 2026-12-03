@@ -1808,15 +1808,15 @@ function escExporta() {
   const r = ESC_D; if (!r) return;
   const ROT = { criada_por_outro: 'Criada por outra pessoa', sem_escala: 'Sem linha de escala no dia', dia_liberado: 'Dia liberado (desconsiderado)' };
   const resumo = [['SDR', 'Cargo', 'Time', 'Entrada', 'Saída', 'Validadas (M6)', 'Avaliadas', 'Fora da escala', '% fora da escala', 'Criada por outra pessoa', 'Sem linha de escala no dia', 'Dia liberado']];
-  const neg = [['SDR', 'Time', 'Categoria', 'ID do negócio', 'Negócio', 'Criada em', 'Observação', 'Link Pipedrive']];
+  const neg = [['SDR', 'Time', 'Categoria', 'ID do negócio', 'Negócio', 'Reunião em', 'Criada em', 'Observação', 'Link Pipedrive']];
   const sdrs = (r.sdrs || []).slice().sort((a, b) => (!!a.lideranca - !!b.lideranca) || ((b.total_mes || 0) - (a.total_mes || 0)));
   for (const x of sdrs) {
     if (x.erro) { resumo.push([x.nome, x.lideranca || '', x.time || '', '', '', '', '', '', '', x.erro, '', '']); continue; }
     const m = x.motivos || {};
     resumo.push([x.nome, x.lideranca || '', x.time || '', x.entrada || '', x.saida || '', x.total_mes || 0, x.avaliadas || 0, x.fora_da_escala || 0, x.pct_fora_escala || 0, m.criada_por_outro || 0, m.sem_escala || 0, m.dia_liberado || 0]);
-    for (const e of (x.exemplos || [])) neg.push([x.nome, x.time || '', 'Fora da escala', e.deal_id, e.titulo || '', e.data_hora_criacao || '', e.extra || '', e.url || '']);
+    for (const e of (x.exemplos || [])) neg.push([x.nome, x.time || '', 'Fora da escala', e.deal_id, e.titulo || '', e.data_reuniao || '', e.data_hora_criacao || '', e.extra || '', e.url || '']);
     for (const k of Object.keys(ROT)) for (const e of ((x.detalhe || {})[k] || []))
-      neg.push([x.nome, x.time || '', ROT[k], e.deal_id, e.titulo || '', e.data_hora_criacao || '', e.extra || '', e.url || '']);
+      neg.push([x.nome, x.time || '', ROT[k], e.deal_id, e.titulo || '', e.data_reuniao || '', e.data_hora_criacao || '', e.extra || '', e.url || '']);
   }
   const t = r.total || {};
   resumo.push(['TOTAL', '', '', '', '', t.total_mes || 0, t.avaliadas || 0, t.fora_da_escala || 0, t.pct_fora_escala || 0, '', '', '']);
@@ -1825,7 +1825,7 @@ function escExporta() {
   if (window.XLSX) {
     const wb = XLSX.utils.book_new();
     const w1 = XLSX.utils.aoa_to_sheet(resumo); w1['!cols'] = [{ wch: 22 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 11 }, { wch: 13 }, { wch: 15 }, { wch: 22 }, { wch: 24 }, { wch: 14 }];
-    const w2 = XLSX.utils.aoa_to_sheet(neg); w2['!cols'] = [{ wch: 22 }, { wch: 12 }, { wch: 28 }, { wch: 13 }, { wch: 45 }, { wch: 20 }, { wch: 30 }, { wch: 50 }];
+    const w2 = XLSX.utils.aoa_to_sheet(neg); w2['!cols'] = [{ wch: 22 }, { wch: 12 }, { wch: 28 }, { wch: 13 }, { wch: 45 }, { wch: 18 }, { wch: 20 }, { wch: 30 }, { wch: 50 }];
     XLSX.utils.book_append_sheet(wb, w1, 'Resumo por SDR'); XLSX.utils.book_append_sheet(wb, w2, 'Negócios');
     XLSX.writeFile(wb, nome + '.xlsx'); return;
   }
@@ -1857,7 +1857,7 @@ function renderTaxasAba(resEscala, resDash, resEvolucoes, resNS, rangeNS, mesNS)
         <button class="grf-btn" onclick="taxasAddLiberado()">Adicionar dia</button>
         ${TAXAS_LIBERADOS.length ? TAXAS_LIBERADOS.map(d => `<span class="grf-chip on" style="cursor:default">${fmtDia(d)} <a href="#" onclick="taxasRemLiberado('${d}');return false" style="margin-left:4px;text-decoration:none" title="Remover">✕</a></span>`).join(' ') : '<span class="muted" style="font-size:12px">nenhum dia liberado</span>'}
       </div></div>`;
-    html += `<div class="muted" style="margin-bottom:8px">Conta, por SDR, quantas reuniões FEITAS e VALIDADAS no período ela mesma criou FORA do horário de trabalho dela na escala comercial (antes da entrada, depois da saída ou no fim de semana). O período é o do filtro "De" e "Até" do cabeçalho (ou o mês inteiro), pelo dia em que a reunião foi realizada, independente de quando o lead foi criado ou aplicado.</div>`;
+    html += `<div class="muted" style="margin-bottom:8px">Conta, por SDR, quantas reuniões FEITAS e VALIDADAS no período ela mesma criou FORA do horário de trabalho dela na escala comercial (antes da entrada, depois da saída ou no fim de semana). O período é o do filtro "De" e "Até" do cabeçalho (ou o mês inteiro), pelo dia em que o <b>agendamento foi criado</b> — a reunião pode acontecer em outro dia ou mês.</div>`;
     const ROT_MOT = { criada_por_outro: 'Criada por outra pessoa', sem_escala: 'Sem linha de escala no dia', dia_liberado: 'Dia liberado (desconsiderado)' };
     const motivosHtml = s => {
       const m = s.motivos || {}, d = s.detalhe || {};
@@ -1865,12 +1865,12 @@ function renderTaxasAba(resEscala, resDash, resEvolucoes, resNS, rangeNS, mesNS)
       if (!resumo) return '<span class="muted">—</span>';
       const lista = Object.keys(ROT_MOT).filter(k => m[k]).map(k =>
         `<div style="margin-top:4px"><b>${ROT_MOT[k]} (${m[k]})</b>: ` + (d[k] || []).map(e =>
-          `<a href="${e.url}" target="_blank" rel="noopener" title="${e.titulo} — criada ${e.data_hora_criacao}">#${e.deal_id}</a>${e.extra ? ' <span class="muted">(' + e.extra + ')</span>' : ''}`).join(', ')
+          `<a href="${e.url}" target="_blank" rel="noopener" title="${e.titulo} — reunião ${e.data_reuniao || '—'} · criada ${e.data_hora_criacao}">#${e.deal_id}</a>${e.extra ? ' <span class="muted">(' + e.extra + ')</span>' : ''}`).join(', ')
           + (m[k] > (d[k] || []).length ? ' …' : '') + '</div>').join('');
       return `<details><summary style="cursor:pointer">${resumo}</summary>${lista}</details>`;
     };
     html += `<table class="aud-tbl"><tr><th class="l">SDR</th><th class="l">Time</th><th class="l">Entrada</th><th class="l">Saída</th>
-      <th>Validadas (M6)</th><th>Avaliadas</th><th>Fora da escala</th><th class="l" title="Reuniões validadas que ficaram fora da conta de fora da escala, e o motivo">Não avaliadas — por quê</th><th class="l">Negócios fora da escala</th></tr>`;
+      <th title="Reuniões feitas e validadas, criadas no período">Validadas (M6)</th><th>Avaliadas</th><th>Fora da escala</th><th class="l" title="Reuniões validadas que ficaram fora da conta de fora da escala, e o motivo">Não avaliadas — por quê</th><th class="l">Negócios fora da escala</th></tr>`;
     const sdrsEscala = (resEscala.sdrs || []).slice().sort((a,b) => (!!a.lideranca - !!b.lideranca) || ((b.total_mes||0) - (a.total_mes||0)));
     for (const s of sdrsEscala) {
       if (s.erro) {
@@ -1879,7 +1879,7 @@ function renderTaxasAba(resEscala, resDash, resEvolucoes, resNS, rangeNS, mesNS)
         continue;
       }
       const lista = (s.exemplos || []).map(e =>
-        `<a href="${e.url}" target="_blank" rel="noopener" title="${e.titulo}">#${e.deal_id}</a> <span class="muted">(criada ${e.data_hora_criacao})</span>`
+        `<a href="${e.url}" target="_blank" rel="noopener" title="${e.titulo}">#${e.deal_id}</a> <span class="muted">(reunião ${e.data_reuniao || '—'} · criada ${e.data_hora_criacao})</span>`
       ).join('<br>');
       const exemplos = lista
         ? `<details><summary style="cursor:pointer">Ver ${(s.exemplos || []).length} negócio${(s.exemplos || []).length > 1 ? 's' : ''}</summary><div style="margin-top:4px;font-size:12px;line-height:1.6">${lista}</div></details>`
@@ -1907,7 +1907,7 @@ function renderTaxasAba(resEscala, resDash, resEvolucoes, resNS, rangeNS, mesNS)
     html += `</table>`;
     ESC_D = resEscala;
     html += `<div style="margin-top:8px"><button class="grf-btn" onclick="escExporta()">Exportar Excel</button></div>`;
-    html += `<div class="muted" style="margin-top:8px;font-size:12px">Validadas (M6) = o mesmo número da aba Reuniões - SDRs. <b>Versão de teste (não é a OP2 oficial):</b> a escala usada é a da própria SDR (nome + dia da semana + time dela), sem olhar o funil do negócio. Só entram na conta as <b>avaliadas</b>: feitas e validadas no período, criadas pela própria SDR e com escala no dia (fim de semana sem escala conta como fora; reuniões criadas em dias liberados são desconsideradas). A % é fora ÷ avaliadas. Clique em "Não avaliadas — por quê" para ver os negócios de cada motivo.</div>`;
+    html += `<div class="muted" style="margin-top:8px;font-size:12px">Validadas (M6) = reuniões feitas e validadas cujo agendamento foi <b>criado</b> no período (por isso este número não bate com o da aba Reuniões - SDRs, que conta pelo dia da reunião). <b>Versão de teste (não é a OP2 oficial):</b> a escala usada é a da própria SDR (nome + dia da semana + time dela), sem olhar o funil do negócio. Só entram na conta as <b>avaliadas</b>: feitas e validadas, criadas no período pela própria SDR e com escala no dia (fim de semana sem escala conta como fora; reuniões criadas em dias liberados são desconsideradas). A % é fora ÷ avaliadas. Clique em "Não avaliadas — por quê" para ver os negócios de cada motivo.</div>`;
     const dg = resEscala.diagnostico;
     if (dg && Object.keys(dg.funis_sem_escala || {}).length) {
       html += `<div class="muted" style="margin-top:4px;font-size:12px">Funis sem escala: ${Object.entries(dg.funis_sem_escala).map(([k, v]) => k + ' (' + v + ')').join(', ')} · Subáreas na planilha de escala: ${(dg.subareas_da_escala || []).join(', ') || '—'}</div>`;

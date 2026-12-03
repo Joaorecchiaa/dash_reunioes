@@ -1815,9 +1815,18 @@ function escExporta() {
   const sdrs = (r.sdrs || []).slice().sort((x, y) => (!!x.lideranca - !!y.lideranca) || ((y.total_mes || 0) - (x.total_mes || 0)));
 
   // aba 1: detalhe das reuniões criadas fora da escala (cada linha vale o valor da aba de cálculo)
-  const det = [['SDR', 'Time', 'ID do negócio', 'Negócio', 'Reunião em', 'Criada em', 'Observação', 'Valor (R$)', 'Link Pipedrive']];
+  const det = [['SDR', 'Time', 'ID do negócio', 'Negócio', 'Reunião em', 'Criada em', 'Observação', 'Valor (R$)', 'Escala no dia da criação', 'Escala da semana', 'Link Pipedrive']];
+  const sem3 = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().slice(0, 3).toLowerCase();
+  const DIA3 = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
+  const escalaDoDia = (x, criada) => {          // criada = "dd/mm/aaaa hh:mm" (Brasília)
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(criada || ''); if (!m) return '';
+    const d3 = DIA3[new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], 12)).getUTCDay()];
+    const l = (x.escala_semana || []).filter(t => sem3(t) === d3);
+    return l.length ? l.join(' | ') : 'sem escala';
+  };
   for (const x of sdrs) for (const e of (x.exemplos || []))
-    det.push([x.nome, x.time || '', e.deal_id, e.titulo || '', e.data_reuniao || '', e.data_hora_criacao || '', e.extra || '', f("'" + C + "'!$B$1", VALOR_FORA_ESCALA, FMT), e.url || '']);
+    det.push([x.nome, x.time || '', e.deal_id, e.titulo || '', e.data_reuniao || '', e.data_hora_criacao || '', e.extra || '', f("'" + C + "'!$B$1", VALOR_FORA_ESCALA, FMT),
+      escalaDoDia(x, e.data_hora_criacao), (x.escala_semana || []).join(' | '), e.url || '']);
 
   // aba 2: cálculo por SDR, ligado à aba 1 (COUNTIF no nome da SDR)
   const calc = [['Valor por reunião fora da escala (R$)', { t: 'n', v: VALOR_FORA_ESCALA, z: FMT }], [],
@@ -1853,7 +1862,7 @@ function escExporta() {
   if (window.XLSX) {
     const wb = XLSX.utils.book_new();
     const sh = (aoa, cols) => { const w = XLSX.utils.aoa_to_sheet(aoa); w['!cols'] = cols.map(n => ({ wch: n })); return w; };
-    XLSX.utils.book_append_sheet(wb, sh(det, [22, 12, 13, 45, 18, 18, 30, 12, 50]), N);
+    XLSX.utils.book_append_sheet(wb, sh(det, [22, 12, 13, 45, 18, 18, 30, 12, 34, 70, 50]), N);
     XLSX.utils.book_append_sheet(wb, sh(calc, [38, 14, 12, 14, 11, 14, 16, 18]), C);
     XLSX.utils.book_append_sheet(wb, sh(out, [22, 12, 28, 13, 45, 18, 18, 30, 50]), O);
     XLSX.writeFile(wb, nome + '.xlsx'); return;

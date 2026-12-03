@@ -462,13 +462,8 @@ def dados_periodo(ano, mes):
     return _cache_seguro(("periodo", ano, mes), TTL, buscar, tamanho=lambda v: len(v["acts"]))
 
 
-def dados_intervalo(de, ate):
-    """Dados de reunioes entre `de` e `ate` (Brasilia), podendo atravessar meses: junta os meses inteiros
-    ja em cache e recorta o periodo (ini/fim) para o intervalo pedido."""
-    ps, y, m = [], de.year, de.month
-    while (y, m) <= (ate.year, ate.month):
-        ps.append(dados_periodo(y, m))
-        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+def _junta_dados(ps):
+    """Junta os dados de varios meses (atividades sem repeticao, deals e mapas de validacao)."""
     P = dict(ps[0])
     if len(ps) > 1:
         acts, vistos = [], set()
@@ -480,16 +475,32 @@ def dados_intervalo(de, ate):
                     acts.append(a)
         P["acts"] = acts
         for chave in ("deals", "status_do_deal", "deals_validados", "dono_do_deal"):
-            base = ps[0][chave]
-            if isinstance(base, dict):
+            if chave not in ps[0]:
+                continue
+            if isinstance(ps[0][chave], dict):
                 junto = {}
                 for q in ps:
-                    junto.update(q[chave])
+                    junto.update(q.get(chave) or {})
             else:
                 junto = set()
                 for q in ps:
-                    junto |= set(q[chave])
+                    junto |= set(q.get(chave) or ())
             P[chave] = junto
+    return P
+
+
+def _meses_entre(de, ate):
+    y, m, out = de.year, de.month, []
+    while (y, m) <= (ate.year, ate.month):
+        out.append((y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def dados_intervalo(de, ate):
+    """Dados de reunioes entre `de` e `ate` (Brasilia), podendo atravessar meses: junta os meses inteiros
+    ja em cache e recorta o periodo (ini/fim) para o intervalo pedido."""
+    P = _junta_dados([dados_periodo(y, m) for y, m in _meses_entre(de, ate)])
     P["ini"], P["fim"] = de, ate
     return P
 
@@ -1111,13 +1122,23 @@ def reunioes_fora_da_escala(ano, mes, date_de=None, date_ate=None, liberados=Non
     sem escala para o funil/dia, ou AVALIADA (dentro ou fora do turno, OP2)."""
     liberados = set(liberados or [])      # dias (data de criacao, Brasilia) tratados como trabalhados normais: nunca contam como fora
     ctx = contexto_mes(ano, mes)
-    P = dados_periodo_leve(ano, mes)
     escala, erro_escala = _escala()
     pipelines = funis_pipedrive()
-    di, df = (date_de, date_ate) if (date_de and date_ate) else (P["ini"], P["fim"])
-    val = m6.reunioes_validadas(P["acts"], di, df, deals_validados=P["deals_validados"],
-                                dono_do_deal=P["dono_do_deal"], sdr_ids=ctx["sdr_ids"],
-                                lideranca_ids=ctx["lideranca_ids"], lideranca_que_agenda_ids=ctx["lq_ids"])
+    di, df = (date_de, date_ate) if (date_de and date_ate) else (date(ano, mes, 1), date(ano, mes, calendar.monthrange(ano, mes)[1]))
+    # PERIODO = dia em que o agendamento foi CRIADO (Brasilia). A reuniao pode ser em outro mes: busca de um mes antes
+    # (registro retroativo) ate um mes depois (agendada para frente) e depois recorta pela data de criacao.
+    ini_busca = (di.replace(day=1) - timedelta(days=1)).replace(day=1)
+    prox = (df.replace(day=28) + timedelta(days=4)).replace(day=1)            # 1o dia do mes seguinte ao de `df`
+    fim_busca = (prox.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)   # ultimo dia desse mes
+    P = _junta_dados([dados_periodo_leve(y, m) for y, m in _meses_entre(ini_busca, fim_busca)])
+    val_all = m6.reunioes_validadas(P["acts"], ini_busca, fim_busca, deals_validados=P["deals_validados"],
+                                    dono_do_deal=P["dono_do_deal"], sdr_ids=ctx["sdr_ids"],
+                                    lideranca_ids=ctx["lideranca_ids"], lideranca_que_agenda_ids=ctx["lq_ids"])
+
+    def _criada_no_periodo(a):
+        c = fuso.para_brasil(a.get("add_time"))
+        return bool(c) and di <= c.date() <= df
+    val = {u: [a for a in lista if _criada_no_periodo(a)] for u, lista in val_all.items()}
     users = ctx["users"]
     lideres = ctx["lideres"]
     hoje = fuso.hoje_brasil()
@@ -1129,6 +1150,7 @@ def reunioes_fora_da_escala(ano, mes, date_de=None, date_ate=None, liberados=Non
         return {"deal_id": a.get("deal_id"),
                 "titulo": deal.get("title") or ("Negocio " + str(a.get("deal_id"))),
                 "data_hora_criacao": criada.strftime("%d/%m/%Y %H:%M") if criada else "",
+                "data_reuniao": (lambda m: m.strftime("%d/%m/%Y %H:%M") if hasattr(m, "hour") else (m.strftime("%d/%m/%Y") if m else ""))(fuso.atividade_momento(a)),
                 "extra": extra, "url": PIPEDRIVE_BASE_URL + "/deal/" + str(a.get("deal_id"))}
 
     for nome, time_sdr in sorted(ctx["sdrs"].items()):

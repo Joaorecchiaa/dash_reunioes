@@ -50,6 +50,7 @@ import hmac
 import base64
 import hashlib
 import calendar
+from concurrent.futures import ThreadPoolExecutor
 import unicodedata
 import threading
 import requests
@@ -1125,12 +1126,14 @@ def reunioes_fora_da_escala(ano, mes, date_de=None, date_ate=None, liberados=Non
     escala, erro_escala = _escala()
     pipelines = funis_pipedrive()
     di, df = (date_de, date_ate) if (date_de and date_ate) else (date(ano, mes, 1), date(ano, mes, calendar.monthrange(ano, mes)[1]))
-    # PERIODO = dia em que o agendamento foi CRIADO (Brasilia). A reuniao pode ser em outro mes: busca de um mes antes
-    # (registro retroativo) ate um mes depois (agendada para frente) e depois recorta pela data de criacao.
-    ini_busca = (di.replace(day=1) - timedelta(days=1)).replace(day=1)
+    # PERIODO = dia em que o agendamento foi CRIADO (Brasilia). A reuniao pode ser em outro mes: busca do mes do periodo
+    # ate o mes seguinte (agendada para frente), em paralelo, e depois recorta pela data de criacao.
+    ini_busca = di.replace(day=1)
     prox = (df.replace(day=28) + timedelta(days=4)).replace(day=1)            # 1o dia do mes seguinte ao de `df`
     fim_busca = (prox.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)   # ultimo dia desse mes
-    P = _junta_dados([dados_periodo_leve(y, m) for y, m in _meses_entre(ini_busca, fim_busca)])
+    meses_busca = _meses_entre(ini_busca, fim_busca)
+    with ThreadPoolExecutor(max_workers=len(meses_busca)) as ex:
+        P = _junta_dados(list(ex.map(lambda ym: dados_periodo_leve(*ym), meses_busca)))
     val_all = m6.reunioes_validadas(P["acts"], ini_busca, fim_busca, deals_validados=P["deals_validados"],
                                     dono_do_deal=P["dono_do_deal"], sdr_ids=ctx["sdr_ids"],
                                     lideranca_ids=ctx["lideranca_ids"], lideranca_que_agenda_ids=ctx["lq_ids"])

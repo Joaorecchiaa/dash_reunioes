@@ -363,6 +363,17 @@ HTML = r"""<!DOCTYPE html>
   </div>
 
 <script>
+// lê a resposta como JSON; se o servidor devolver texto (erro/timeout da Vercel), diz QUAL endpoint falhou e o que veio
+async function jsonSeguro(r) {
+  const t = await r.text();
+  try { return JSON.parse(t); }
+  catch (e) {
+    const onde = String(r.url || '').replace(location.origin, '').split('?')[0];
+    throw new Error('o servidor respondeu "' + t.slice(0, 80).replace(/\s+/g, ' ') + '" (HTTP ' + r.status + ') em ' + onde);
+  }
+}
+
+
 const $ = id => document.getElementById(id);
 const hoje = new Date();
 let TOKEN = sessionStorage.getItem('dash_token') || null;
@@ -454,12 +465,12 @@ async function init() {
   // login obrigatorio: sem token valido so aparece a tela de login
   if (!TOKEN) { exigeLogin(false); return; }
   try {
-    const me = await (await fetch('/api/me', { headers: authHeaders() })).json();
+    const me = await jsonSeguro(await fetch('/api/me', { headers: authHeaders() }));
     if (!me.privilegiado) { exigeLogin(true); return; }
     USUARIO = me.usuario; PAPEL = me.papel; sessionStorage.setItem('dash_papel', PAPEL || '');
   } catch (e) {}
   atualizaAuthUI();
-  const d = await (await fetch('/api/init')).json();
+  const d = await jsonSeguro(await fetch('/api/init'));
   CURRENT_MONTH = d.current;
   REFRESH_MS = (d.refresh_seconds || 1200) * 1000;
   MESES_DISPONIVEIS = d.months;
@@ -477,7 +488,7 @@ async function carregaPessoas() {
   const endpoint = MODO_PESSOA === 'sdr' ? '/api/sdrs' : '/api/closers';
   const campo = MODO_PESSOA === 'sdr' ? 'sdrs' : 'closers';
   $('f-closer-label').textContent = MODO_PESSOA === 'sdr' ? 'SDR' : 'Closer';
-  const d = await (await fetch(endpoint + '?month=' + $('f-mes').value)).json();
+  const d = await jsonSeguro(await fetch(endpoint + '?month=' + $('f-mes').value));
   opt($('f-closer'), d[campo], x=>x, x=>x);
 }
 
@@ -558,7 +569,7 @@ async function buscar(isAuto) {
   });
   try {
     const res = await fetch('/api/dashboard?' + p.toString(), { headers: authHeaders() });
-    const data = await res.json();
+    const data = await jsonSeguro(res);
     if (data.error) $('root').innerHTML = '<div class="warn">Erro: ' + data.error + '</div>';
     else { await buscaExtras(data, '/api/dashboard', p); LAST_DATA = data; render(data); }
   } catch (e) {
@@ -578,7 +589,7 @@ async function buscarSdr(isAuto) {
   });
   try {
     const res = await fetch('/api/dashboard_sdr?' + p.toString(), { headers: authHeaders() });
-    const data = await res.json();
+    const data = await jsonSeguro(res);
     if (data.error) $('root-sdr').innerHTML = '<div class="warn">Erro: ' + data.error + '</div>';
     else { await buscaExtras(data, '/api/dashboard_sdr', p); LAST_DATA_SDR = data; renderSdr(data); }
   } catch (e) {
@@ -724,7 +735,7 @@ async function buscaExtras(data, endpoint, paramsBase) {
     const p = new URLSearchParams(paramsBase);
     p.set('month', mes);
     const r = await fetch(endpoint + '?' + p.toString(), { headers: authHeaders() });
-    const d = await r.json();
+    const d = await jsonSeguro(r);
     if (!d.error) data._extras[mes] = d;
   }));
 }
@@ -1237,7 +1248,7 @@ async function carregaLigacoesSdr(data, box) {
   try {
     const p = new URLSearchParams({ month: $('f-mes').value, team: $('f-time').value, sdr: $('f-closer').value });
     const res = await fetch('/api/ligacoes_sdr?' + p.toString(), { headers: authHeaders() });
-    const d = await res.json();
+    const d = await jsonSeguro(res);
     if (d.error) { box.innerHTML = '<div class="warn" style="margin-top:14px">Ligações: ' + d.error + '</div>'; return; }
     const nDias = new Date(d.year, d.month, 0).getDate();
     const deVal = $('f-de').value, ateVal = $('f-ate').value;
@@ -1328,7 +1339,7 @@ async function fazLogin() {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({usuario, senha}),
     });
-    const d = await res.json();
+    const d = await jsonSeguro(res);
     if (!res.ok) { $('loginErro').textContent = d.error || 'Falha no login'; return; }
     sessionStorage.setItem('dash_token', d.token);
     sessionStorage.setItem('dash_user', d.usuario);
@@ -1411,7 +1422,7 @@ async function carregaAuditoria(forcar) {
     let u = '/api/auditoria_sdr?month=' + mes;
     if (AUD_PESQ) u += '&de=' + AUD_PESQ.de + '&ate=' + AUD_PESQ.ate;
     const res = await fetch(u, { headers: authHeaders() });
-    const data = await res.json();
+    const data = await jsonSeguro(res);
     if (data.error) { $('root-aud').innerHTML = '<div class="warn">Erro: ' + data.error + '</div>'; return; }
     AUD_CARREGADA_MES = chave;
     renderAuditoria(data);
@@ -1429,7 +1440,7 @@ async function buscaEvolucaoHorario() {
   try {
     const resultados = await Promise.all(EV_SDRS.map(sdr => {
       const p = new URLSearchParams({ sdr, desde: EV_DESDE });
-      return fetch('/api/evolucao_sdr?' + p.toString(), { headers: authHeaders() }).then(r => r.json());
+      return fetch('/api/evolucao_sdr?' + p.toString(), { headers: authHeaders() }).then(jsonSeguro);
     }));
     renderEvolucaoComparativo(resultados);
   } catch (e) {
@@ -1541,8 +1552,8 @@ async function buscaDistribuicaoLeads(forcar) {
   $('dist-resultado').innerHTML = '<div class="muted">Buscando na planilha… (pode levar alguns segundos)</div>';
   try {
     const [resResumo, resLog] = await Promise.all([
-      fetch('/api/distribuicao_resumo', { headers: authHeaders() }).then(r => r.json()),
-      fetch('/api/distribuicao_log?month=' + mes, { headers: authHeaders() }).then(r => r.json()),
+      fetch('/api/distribuicao_resumo', { headers: authHeaders() }).then(jsonSeguro),
+      fetch('/api/distribuicao_log?month=' + mes, { headers: authHeaders() }).then(jsonSeguro),
     ]);
     DIST_CARREGADA_MES = mes;
     renderDistribuicaoLeads(resResumo, resLog);
@@ -1713,7 +1724,7 @@ async function buscaEscalaPeriodo(mes, de, ate) {
     let u = '/api/taxas_escala?month=' + m;
     if (d1 && d2) u += '&de=' + d1 + '&ate=' + d2;
     if (TAXAS_LIBERADOS.length) u += '&liberados=' + TAXAS_LIBERADOS.join(',');
-    return fetch(u, { headers: authHeaders() }).then(r => r.json());
+    return fetch(u, { headers: authHeaders() }).then(jsonSeguro);
   };
   if (!de || !ate || de.slice(0, 7) === ate.slice(0, 7)) return um(mes, de, ate);
   const meses = mesesDoIntervalo(de, ate);
@@ -1779,12 +1790,12 @@ async function buscaTaxasAba(forcar) {
     const mesesNS = [mes];   // no-show: sempre o MES todo do filtro Mes (De/Ate nao se aplica)
     const pEscala = buscaEscalaPeriodo(mes, usaRange ? de : '', usaRange ? ate : '');
     const pResto = Promise.all([
-      fetch('/api/dashboard?month=' + mes, { headers: authHeaders() }).then(r => r.json()),
+      fetch('/api/dashboard?month=' + mes, { headers: authHeaders() }).then(jsonSeguro),
       Promise.all(mesesNS.map(m => fetch('/api/dashboard_sdr?month=' + m, { headers: authHeaders() })
-        .then(r => r.json()).then(d => ({ mes: m, d })).catch(e => ({ mes: m, d: { error: String(e) } })))),
+        .then(jsonSeguro).then(d => ({ mes: m, d })).catch(e => ({ mes: m, d: { error: String(e) } })))),
       ...EV_SDRS.map(sdr => {
         const p = new URLSearchParams({ sdr, desde: EV_DESDE });
-        return fetch('/api/evolucao_sdr?' + p.toString(), { headers: authHeaders() }).then(r => r.json());
+        return fetch('/api/evolucao_sdr?' + p.toString(), { headers: authHeaders() }).then(jsonSeguro);
       }),
     ]);
     const meuPedido = ++TAXAS_PEDIDO;

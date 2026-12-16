@@ -2480,7 +2480,8 @@ $('root-aud').addEventListener('click', ev => {
 
 // ---- Conversão por closer e ganhos do mês de reuniões de outros meses (Auditoria) ----
 function audConversao(data) {
-  const lista = (data.conversao || []).map(c => ({ name: c.name, time: c.time, itens: c.itens || [], orig: c.orig || { outros: [] } }));
+  const soVal = AUD_MODO === 'm6';   // segue o filtro do topo: só validadas (Sim ou vazio) ou todas as feitas
+  const lista = (data.conversao || []).map(c => ({ name: c.name, time: c.time, itens: (c.itens || []).filter(x => !soVal || x.vl !== 'nao'), orig: c.orig || { outros: [] } }));
   AX_D = { lista, mes: data.year + '-' + String(data.month).padStart(2, '0') };
   const ml = data.month_label || '';
   const pct = (a, b) => b ? (a / b * 100).toFixed(1).replace('.', ',') + '%' : '—';
@@ -2488,9 +2489,9 @@ function audConversao(data) {
   const dealsVal = c => { const m = new Map(); c.itens.filter(x => x.st === 'val').forEach(x => { const o = m.get(x.id); if (!o || (x.data + x.hora) > (o.data + o.hora)) m.set(x.id, x); }); return [...m.values()]; };
   const cv = lista.map((c, i) => { const d = dealsVal(c); return { i, c, val: d.length, gan: d.filter(x => x.sn === 'Ganho').length }; })
     .sort((a, b) => b.gan - a.gan || b.val - a.val || a.c.name.localeCompare(b.c.name));
-  let h = `<div class="kpi-head" style="margin-top:22px">Conversão por Closer — ganhos das reuniões validadas DO MÊS (${ml})</div>`;
-  h += `<div class="muted" style="margin:4px 0 8px;font-size:12px">Só reuniões validadas (M6) · negócios com reunião validada no mês e quantos estão ganhos hoje (CV2, cada negócio conta uma vez) · visão safra: sobe conforme os negócios ganham · clique em um número para ver os negócios (link do Pipedrive e Excel); clique no nome para destacá-lo nas outras métricas</div>`;
-  h += `<div class="mx-wrap"><table class="aud-tbl cxtab"><tr><th class="l">Closer</th><th class="l">Time</th><th>Validadas no mês</th><th>Ganhos dessas reuniões</th><th>Taxa de conversão</th></tr>`;
+  let h = `<div class="kpi-head" style="margin-top:22px">Conversão por Closer — ganhos das reuniões ${soVal ? 'validadas' : 'feitas (validadas ou não)'} DO MÊS (${ml})</div>`;
+  h += `<div class="muted" style="margin:4px 0 8px;font-size:12px">${soVal ? 'Só reuniões validadas (M6)' : 'Todas as reuniões feitas (validadas ou não)'} · negócios com reunião ${soVal ? 'validada' : 'feita'} no mês e quantos estão ganhos hoje (CV2, cada negócio conta uma vez) · visão safra: sobe conforme os negócios ganham · clique em um número para ver os negócios (link do Pipedrive e Excel); clique no nome para destacá-lo nas outras métricas</div>`;
+  h += `<div class="mx-wrap"><table class="aud-tbl cxtab"><tr><th class="l">Closer</th><th class="l">Time</th><th>${soVal ? 'Validadas' : 'Feitas'} no mês</th><th>Ganhos dessas reuniões</th><th>Taxa de conversão</th></tr>`;
   let tv = 0, tg = 0;
   for (const o of cv) {
     tv += o.val; tg += o.gan;

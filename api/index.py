@@ -931,11 +931,9 @@ def build_auditoria_sdr(ano, mes, time_filtro=None, date_de=None, date_ate=None)
     # Conversao por closer (CV2 sobre as validadas do mes) e ganhos do mes vindos de reunioes de OUTROS meses
     rot_neg = {"won": "Ganho", "open": "Aberto", "lost": "Perdido"}
     nome_closer = {u: users.get(u) or f"user {u}" for u in closer_ids}
-    por_closer_deal = defaultdict(dict)   # uid -> deal -> reuniao validada mais recente do mes
+    por_closer_deal = defaultdict(dict)   # uid -> deal -> reuniao feita mais recente do mes (todas; o front filtra 'Nao' no modo so validadas)
     for a in base:
         did = a.get("deal_id")
-        if P["status_do_deal"].get(did) == "nao":
-            continue
         chave_rec = (str(a.get("due_date")), str(a.get("due_time") or ""), a.get("id") or 0)
         u = responsavel_id(a)
         atual = por_closer_deal[u].get(did)

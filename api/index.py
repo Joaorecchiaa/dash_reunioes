@@ -88,6 +88,49 @@ except ImportError:
     at3 = None
 from crn.regras._comum import deduplicar, criada_pela_ia
 
+# --- negocios ARQUIVADOS: a busca em lote por ids (GET /v2/deals?ids=) nao devolve deals arquivados, entao ficavam sem
+# titulo, sem dono e sem "Reuniao Validada?" (a reuniao entrava como se fosse validada). Paliativo no painel: o que faltar
+# no lote e buscado um a um (GET /v2/deals/{id}, que devolve o arquivado com is_archived=true). O ideal e mover para a CRN.
+from concurrent.futures import ThreadPoolExecutor as _TPE
+_ARQUIVADOS = {}
+_deals_por_ids_crn = pipedrive.deals_por_ids
+
+
+def _deal_individual(did, params):
+    if did in _ARQUIVADOS:
+        return _ARQUIVADOS[did]
+    try:
+        p = {"include_option_labels": params.get("include_option_labels", "true")}
+        d = (pipedrive._get(f"{pipedrive._base('v2')}/deals/{did}", p) or {}).get("data")
+    except Exception as e:                      # 404 = apagado de vez; nao derruba o painel
+        print("deal individual falhou:", did, repr(e), flush=True)
+        return None
+    if d:
+        _ARQUIVADOS[did] = d
+    return d
+
+
+def _deals_por_ids_com_arquivados(ids, **params):
+    out = list(_deals_por_ids_crn(ids, **params))
+    achados = {d.get("id") for d in out}
+    faltam = sorted({i for i in ids if i} - achados)[:400]
+    if faltam:
+        with _TPE(max_workers=6) as ex:
+            for d in ex.map(lambda i: _deal_individual(i, params), faltam):
+                if d:
+                    out.append(d)
+    return out
+
+
+pipedrive.deals_por_ids = _deals_por_ids_com_arquivados
+
+
+def _tit(deal, did):
+    """Titulo do negocio; arquivado leva a marca (ARQUIVADO)."""
+    t = (deal or {}).get("title") or ("Negocio " + str(did))
+    return t + " (ARQUIVADO)" if (deal or {}).get("is_archived") else t
+
+
 app = Flask(__name__, static_folder=None)
 
 def env(nome, padrao=None):
@@ -618,7 +661,7 @@ def ganhos_do_mes_por_origem(ano, mes, closer_ids):
             minhas = [a for a in feitas if responsavel_id(a) == uid]
             dias = [m.date() for m in (fuso.atividade_momento(a) for a in minhas) if m]
             gd = fuso.data_brasil(d.get("won_time"))
-            it = {"id": d["id"], "title": d.get("title") or ("Negocio " + str(d["id"])),
+            it = {"id": d["id"], "title": _tit(d, d["id"]),
                   "url": PIPEDRIVE_BASE_URL + "/deal/" + str(d["id"]),
                   "valor": d.get("value") or 0,
                   "ganho_em": gd.isoformat() if gd else "", "reuniao_em": max(dias).isoformat() if dias else "",
@@ -734,7 +777,7 @@ def _build_dashboard_generico(pessoas, ano, mes, privilegiado=False, com_validad
                     validas_dia[d].append(a)
 
             if privilegiado:
-                titulo = deal.get("title") or ("Negocio " + str(did))
+                titulo = _tit(deal, did)
                 url = PIPEDRIVE_BASE_URL + "/deal/" + str(did)
                 status = _status_rotulo(a, valida, nao_valida, agora)
                 status_negocio = {"open": "Aberto", "won": "Ganho", "lost": "Perdido"}.get(
@@ -871,7 +914,7 @@ def build_auditoria_sdr(ano, mes, time_filtro=None, date_de=None, date_ate=None)
             chave = "__outros"
         if time_filtro and chave in ("__proprio", "__outros"):
             continue
-        t = (P["deals"].get(did) or {}).get("title") or ("Negocio " + str(did))
+        t = _tit(P["deals"].get(did), did)
         if chave == "__outros":
             t += " · criada por " + str(users.get(criador) or criador or "(sem criador)")
         dia = fuso.atividade_dia(a)
@@ -897,7 +940,7 @@ def build_auditoria_sdr(ano, mes, time_filtro=None, date_de=None, date_ate=None)
         if st in ("sim", "vazio", "nao"):
             vcont[c][st] += 1
         dia = fuso.atividade_dia(a)
-        vitens[c].append({"id": did, "title": (P["deals"].get(did) or {}).get("title") or ("Negocio " + str(did)),
+        vitens[c].append({"id": did, "title": _tit(P["deals"].get(did), did),
                           "url": PIPEDRIVE_BASE_URL + "/deal/" + str(did), "st": st or "",
                           "data": str(dia) if dia else "", "hora": _hora(a)})
     validacao = [{"closer": c, **v, "itens": sorted(vitens[c], key=lambda x: (x["data"], x["hora"], x["id"]))}
@@ -920,7 +963,7 @@ def build_auditoria_sdr(ano, mes, time_filtro=None, date_de=None, date_ate=None)
         dia = fuso.atividade_dia(a)
         perdido = fuso.data_brasil(d.get("lost_time"))
         mot[p1.motivo(d)].append({
-            "id": did, "title": d.get("title") or ("Negocio " + str(did)),
+            "id": did, "title": _tit(d, did),
             "url": PIPEDRIVE_BASE_URL + "/deal/" + str(did),
             "closer": users.get(responsavel_id(a)) or f"user {responsavel_id(a)}", "sdr": sdr_nome,
             "data": str(dia) if dia else "", "hora": _hora(a), "st": P["status_do_deal"].get(did) or "",
@@ -945,7 +988,7 @@ def build_auditoria_sdr(ano, mes, time_filtro=None, date_de=None, date_ate=None)
         for did, (_, a) in por_closer_deal.get(u, {}).items():
             d = P["deals"].get(did) or {}
             dia = fuso.atividade_dia(a)
-            itens.append({"id": did, "title": d.get("title") or ("Negocio " + str(did)),
+            itens.append({"id": did, "title": _tit(d, did),
                           "url": PIPEDRIVE_BASE_URL + "/deal/" + str(did), "hora": _hora(a),
                           "data": str(dia) if dia else "", "st": "val", "vl": P["status_do_deal"].get(did) or "",
                           "sn": rot_neg.get(d.get("status"), "")})
@@ -1149,7 +1192,7 @@ def reunioes_fora_da_escala(ano, mes, date_de=None, date_ate=None, liberados=Non
     def item(a, deal, extra=""):
         criada = fuso.para_brasil(a.get("add_time"))
         return {"deal_id": a.get("deal_id"),
-                "titulo": deal.get("title") or ("Negocio " + str(a.get("deal_id"))),
+                "titulo": _tit(deal, a.get("deal_id")),
                 "data_hora_criacao": criada.strftime("%d/%m/%Y %H:%M") if criada else "",
                 "data_reuniao": (lambda m: m.strftime("%d/%m/%Y %H:%M") if hasattr(m, "hour") else (m.strftime("%d/%m/%Y") if m else ""))(fuso.atividade_momento(a)),
                 "extra": extra, "url": PIPEDRIVE_BASE_URL + "/deal/" + str(a.get("deal_id"))}
